@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pravoslavni i katolički praznici</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: #f7f5f0; color: #2b2b2b; line-height: 1.5; }
+  main { max-width: 940px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin-bottom: 4px; }
+  h2 { font-size: 1.15rem; margin-top: 28px; }
+  h3 { font-size: 1rem; margin-bottom: 8px; }
+  .napomena { color: #6a6a6a; font-size: 0.9rem; }
+  .upravljanje { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0; }
+  input[type="date"] { font: inherit; padding: 6px 8px; }
+  button { font: inherit; cursor: pointer; }
+  #rezultat { background: #fff; border: 1px solid #e3ded2; border-radius: 8px; padding: 12px 16px; }
+  #rezultat h2 { margin-top: 0; }
+  #rezultat ul { margin: 4px 0 12px; padding-left: 22px; }
+  .kolone { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  @media (max-width: 640px) { .kolone { grid-template-columns: 1fr; } }
+  .kolona { background: #fff; border: 1px solid #e3ded2; border-radius: 8px; padding: 12px 16px; }
+  .kolona ul { list-style: none; margin: 0; padding: 0; }
+  .stavka { display: block; width: 100%; text-align: left; background: none; border: none; border-bottom: 1px solid #f0ece2; padding: 6px 4px; }
+  .stavka:hover { background: #f7f3e8; }
+  .datum { color: #8a6d1d; font-variant-numeric: tabular-nums; margin-right: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pravoslavni i katolički praznici</h1>
+  <p class="napomena">Izaberite datum da proverite da li je praznik, ili kliknite na neki praznik u listi godine.</p>
+
+  <div class="upravljanje">
+    <label for="datum">Datum:</label>
+    <input type="date" id="datum">
+    <button type="button" id="danas">Danas</button>
+  </div>
+
+  <section id="rezultat" aria-live="polite"></section>
+
+  <section>
+    <h2 id="naslov-godine"></h2>
+    <div class="kolone">
+      <div class="kolona">
+        <h3>Katolički praznici</h3>
+        <ul id="lista-katolickih"></ul>
+      </div>
+      <div class="kolona">
+        <h3>Pravoslavni praznici</h3>
+        <ul id="lista-pravoslavnih"></ul>
+      </div>
+    </div>
+  </section>
+
+  <p class="napomena">Napomena: pravoslavni nepokretni praznici preračunati su iz julijanskog u gregorijanski kalendar (tačno za svaku godinu), a pokretni praznici računaju se od Vaskrsa, odnosno Uskrsa.</p>
+</main>
+
+<script>
+'use strict';
+
+// ---------- Kalendarska matematika ----------
+
+function gregorianuJDN(godina, mesec, dan) {
+  const a = Math.floor((14 - mesec) / 12);
+  const y = godina + 4800 - a;
+  const m = mesec + 12 * a - 3;
+  return dan + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4)
+    - Math.floor(y / 100) + Math.floor(y / 400) - 32045;
+}
+
+function julijanskuJDN(godina, mesec, dan) {
+  const a = Math.floor((14 - mesec) / 12);
+  const y = godina + 4800 - a;
+  const m = mesec + 12 * a - 3;
+  return dan + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4) - 32083;
+}
+
+function JDNugregorijanski(jdn) {
+  let c = jdn + 32044;
+  const b = Math.floor((4 * c + 3) / 146097);
+  c -= Math.floor(146097 * b / 4);
+  const d = Math.floor((4 * c + 3) / 1461);
+  const e = c - Math.floor(1461 * d / 4);
+  const m = Math.floor((5 * e + 2) / 153);
+  return {
+    godina: 100 * b + d - 4800 + Math.floor(m / 10),
+    mesec: m + 3 - 12 * Math.floor(m / 10),
+    dan: e - Math.floor((153 * m + 2) / 5) + 1,
+  };
+}
+
+function julijanskigregorijanski(godina, mesec, dan) {
+  return JDNugregorijanski(julijanskuJDN(godina, mesec, dan));
+}
+
+function saberiDane(date, n) {
+  const t = new Date(0);
+  t.setUTCHours(0, 0, 0, 0);
+  t.setUTCFullYear(date.godina, date.mesec - 1, date.dan);
+  t.setUTCDate(t.getUTCDate() + n);
+  return { godina: t.getUTCFullYear(), mesec: t.getUTCMonth() + 1, dan: t.getUTCDate() };
+}
+
+function uporedi(a, b) {
+  return gregorianuJDN(a.godina, a.mesec, a.dan) - gregorianuJDN(b.godina, b.mesec, b.dan);
+}
+
+function jeIstiDatum(a, b) {
+  return uporedi(a, b) === 0;
+}
+
+// ---------- Pokretni praznici ----------
+
+// Gregorijanska pashalija (Meeus/Jones/Butcherov algoritam)
+function katolickiUskrs(godina) {
+  const a = godina % 19;
+  const b = Math.floor(godina / 100);
+  const c = godina % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mesec = Math.floor((h + l - 7 * m + 114) / 31);
+  const dan = ((h + l - 7 * m + 114) % 31) + 1;
+  return { godina, mesec, dan };
+}
+
+// Julijanska pashalija, rezultujući datum preračunat u gregorijanski kalendar
+function pravoslavniVaskrs(godina) {
+  const a = godina % 4;
+  const b = godina % 7;
+  const c = godina % 19;
+  const d = (19 * c + 15) % 30;
+  const e = (2 * a + 4 * b - d + 34) % 7;
+  const mesec = Math.floor((d + e + 114) / 31);
+  const dan = ((d + e + 114) % 31) + 1;
+  return julijanskigregorijanski(godina, mesec, dan);
+}
+
+// ---------- Nepokretni praznici ----------
+
+const KATOLICKI_NEPOKRETNI = [
+  { mesec: 1, dan: 6, naziv: 'Bogojavljenje Gospodnje' },
+  { mesec: 2, dan: 2, naziv: 'Prikazanje Gospodnje (Svećnica)' },
+  { mesec: 3, dan: 25, naziv: 'Blagovesti' },
+  { mesec: 6, dan: 24, naziv: 'Rođđenje Sv. Jovana Krstitelja' },
+  { mesec: 6, dan: 29, naziv: 'Sv. apostoli Petar i Pavle' },
+  { mesec: 8, dan: 6, naziv: 'Preobraženje Gospodnje' },
+  { mesec: 8, dan: 15, naziv: 'Velika Gospojina (Uznesenje BDM)' },
+  { mesec: 9, dan: 8, naziv: 'Mala Gospojina (Rođđenje BDM)' },
+  { mesec: 9, dan: 14, naziv: 'Uzvišenje Svetog krsta' },
+  { mesec: 11, dan: 1, naziv: 'Svi sveti' },
+  { mesec: 12, dan: 8, naziv: 'Bezgrečno začeće BDM' },
+  { mesec: 12, dan: 25, naziv: 'Božić' },
+  { mesec: 12, dan: 26, naziv: 'Sv. Stjepan Prvomučenik' },
+];
+
+// Datumi su po julijanskom kalendaru
+const PRAVOSLAVNI_NEPOKRETNI_JULIJANSKI = [
+    { mesec: 12, dan: 25, naziv: 'Božić' },
+    { mesec: 1, dan: 6, naziv: 'Bogojavljenje Gospodnje' },
+    { mesec: 1, dan: 7, naziv: 'Jovanjdan (Sabor Sv. Jovana Krstitelja)' },
+    { mesec: 2, dan: 2, naziv: 'Sretenje Gospodnje' },
+    { mesec: 3, dan: 25, naziv: 'Blagovesti' },
+    { mesec: 4, dan: 23, naziv: 'Đurđevdan' },
+    { mesec: 6, dan: 24, naziv: 'Ivandan (Rođđenje Sv. Jovana Krstitelja)' },
+    { mesec: 6, dan: 29, naziv: 'Petrovdan (Sv. apostoli Petar i Pavle)' },
+    { mesec: 8, dan: 6, naziv: 'Preobraženje Gospodnje' },
+    { mesec: 8, dan: 15, naziv: 'Velika Gospojina (Uspenje BDM)' },
+    { mesec: 9, dan: 8, naziv: 'Mala Gospojina (Rođđenje BDM)' },
+    { mesec: 9, dan: 14, naziv: 'Uzvišenje Časnog krsta' },
+    { mesec: 9, dan: 29, naziv: 'Mihajlddan' },
+    { mesec: 10, dan: 26, naziv: 'Mitrovdan (Sv. Dimitrije)' },
+    { mesec: 11, dan: 3, naziv: 'Đurđic' },
+    { mesec: 11, dan: 8, naziv: 'Aranđelovdan (Sabor Sv. arhangela Mihaila)' },
+    { mesec: 11, dan: 21, naziv: 'Vavedenje Presvete Bogorodice' },
+    { mesec: 12, dan: 6, naziv: 'Nikoljdan (Sv. Nikola)' },
+  ];
+
+// ---------- Liste praznika za godinu ----------
+
+function prazniciKatolickih(godina) {
+  const lista = KATOLICKI_NEPOKRETNI.map(p => ({
+    datum: { godina, mesec: p.mesec, dan: p.dan },
+    naziv: p.naziv,
+  }));
+  const uskrs = katolickiUskrs(godina);
+  lista.push(
+    { datum: uskrs, naziv: 'Uskrs' },
+    { datum: saberiDane(uskrs, 1), naziv: 'Uskršnji ponedeljak' },
+    { datum: saberiDane(uskrs, 39), naziv: 'Uznesenje Gospodnje (Spasovdan)' },
+    { datum: saberiDane(uskrs, 49), naziv: 'Duhovi (Pedesetnica)' },
+    { datum: saberiDane(uskrs, 60), naziv: 'Telovo (Telo i Krv Isusova)' },
+  );
+  return lista.sort((a, b) => uporedi(a.datum, b.datum));
+}
+
+function prazniciPravoslavnih(godina) {
+  const lista = [];
+  for (const g of [godina - 1, godina, godina + 1]) {
+    for (const p of PRAVOSLAVNI_NEPOKRETNI_JULIJANSKI) {
+      const datum = julijanskigregorijanski(g, p.mesec, p.dan);
+      if (datum.godina === godina) lista.push({ datum, naziv: p.naziv });
+    }
+  }
+  const vaskrs = pravoslavniVaskrs(godina);
+  lista.push(
+    { datum: vaskrs, naziv: 'Vaskrs (Pravoslavni Uskrs)' },
+    { datum: saberiDane(vaskrs, 1), naziv: 'Vaskršnji ponedeljak' },
+    { datum: saberiDane(vaskrs, 39), naziv: 'Spasovdan (Uznesenje Gospodnje)' },
+    { datum: saberiDane(vaskrs, 49), naziv: 'Duhovi (Pedesetnica)' },
+  );
+  return lista.sort((a, b) => uporedi(a.datum, b.datum));
+}
+
+// ---------- Prikaz ----------
+
+const MESECI = ['januara', 'februara', 'marta', 'aprila', 'maja', 'juna',
+  'jula', 'avgusta', 'septembra', 'oktobra', 'novembra', 'decembra'];
+
+function oblikujDatum(d) {
+  return d.dan + '. ' + MESECI[d.mesec - 1] + ' ' + d.godina + '.';
+}
+
+function isoDatum(d) {
+  return d.godina + '-' + String(d.mesec).padStart(2, '0') + '-' + String(d.dan).padStart(2, '0');
+}
+
+function prikaziRezultat(datum) {
+  const kontejner = document.getElementById('rezultat');
+  kontejner.textContent = '';
+
+  const naslov = document.createElement('h2');
+  naslov.textContent = 'Praznici na datum: ' + oblikujDatum(datum);
+  kontejner.appendChild(naslov);
+
+  const grupe = [
+    { naslov: 'Katolički', lista: prazniciKatolickih(datum.godina).filter(p => jeIstiDatum(p.datum, datum)) },
+    { naslov: 'Pravoslavni', lista: prazniciPravoslavnih(datum.godina).filter(p => jeIstiDatum(p.datum, datum)) },
+  ];
+
+  let ukupno = 0;
+  for (const grupa of grupe) {
+    if (grupa.lista.length === 0) continue;
+    ukupno += grupa.lista.length;
+    const h3 = document.createElement('h3');
+    h3.textContent = grupa.naslov;
+    const ul = document.createElement('ul');
+    for (const p of grupa.lista) {
+      const li = document.createElement('li');
+      li.textContent = p.naziv;
+      ul.appendChild(li);
+    }
+    kontejner.append(h3, ul);
+  }
+
+  if (ukupno === 0) {
+    const p = document.createElement('p');
+    p.textContent = 'Na izabrani datum nema katoličkih ni pravoslavnih praznika.';
+    kontejner.appendChild(p);
+  }
+}
+
+function popuniListu(id, lista, naIzborDatuma) {
+  const ul = document.getElementById(id);
+  ul.textContent = '';
+  for (const p of lista) {
+    const li = document.createElement('li');
+    const dugme = document.createElement('button');
+    dugme.type = 'button';
+    dugme.className = 'stavka';
+    dugme.title = oblikujDatum(p.datum);
+
+    const datum = document.createElement('span');
+    datum.className = 'datum';
+    datum.textContent = String(p.datum.dan).padStart(2, '0') + '.' + String(p.datum.mesec).padStart(2, '0') + '.';
+
+    dugme.append(datum, document.createTextNode(p.naziv));
+    dugme.addEventListener('click', () => naIzborDatuma(p.datum));
+    li.appendChild(dugme);
+    ul.appendChild(li);
+  }
+}
+
+function prikaziGodinu(godina, naIzborDatuma) {
+  document.getElementById('naslov-godine').textContent = 'Svi praznici u ' + godina + '. godini';
+  popuniListu('lista-katolickih', prazniciKatolickih(godina), naIzborDatuma);
+  popuniListu('lista-pravoslavnih', prazniciPravoslavnih(godina), naIzborDatuma);
+}
+
+function initApp() {
+  const input = document.getElementById('datum');
+
+  function danas() {
+    const s = new Date();
+    return { godina: s.getFullYear(), mesec: s.getMonth() + 1, dan: s.getDate() };
+  }
+
+  function osvezi() {
+    if (!input.value) return;
+    const delovi = input.value.split('-').map(Number);
+    const datum = { godina: delovi[0], mesec: delovi[1], dan: delovi[2] };
+    prikaziRezultat(datum);
+    prikaziGodinu(datum.godina, izaberiDatum);
+  }
+
+  function izaberiDatum(datum) {
+    input.value = isoDatum(datum);
+    osvezi();
+    document.getElementById('rezultat').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  input.value = isoDatum(danas());
+  input.addEventListener('change', osvezi);
+  document.getElementById('danas').addEventListener('click', () => {
+    input.value = isoDatum(danas());
+    osvezi();
+  });
+  osvezi();
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    gregorianuJDN, julijanskuJDN, JDNugregorijanski, julijanskigregorijanski,
+    saberiDane, uporedi, jeIstiDatum, katolickiUskrs, pravoslavniVaskrs,
+    prazniciKatolickih, prazniciPravoslavnih, oblikujDatum, isoDatum,
+  };
+}
+
+if (typeof document !== 'undefined') {
+  initApp();
+}
+</script>
+</body>
+</html>
